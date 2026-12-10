@@ -2,6 +2,41 @@ const html = /* PAGE */ '';
 const fields = { name: 60, phone: 30, email: 160, region: 100, apartment: 120, date: 10, program: 20, question: 2000 };
 const programs = ['study', 'malaysia', 'country', 'undecided'];
 const options = ['golf', 'leisure', 'undecided'];
+const programLabels = {
+  study: '말레이시아 방학 어학연수',
+  malaysia: '말레이시아 한 달 살기',
+  country: '근교 전원주택 한 달 체험',
+  undecided: '상담 후 결정'
+};
+const stayLabels = { golf: '골프 중심', leisure: '여행·휴양 중심', undecided: '상담 후 결정' };
+
+async function saveToSheet(env, record) {
+  const endpoint = new URL(env.HANDAL_SHEETS_URL);
+  if (endpoint.origin !== 'https://script.google.com' ||
+      !/^\/macros\/s\/[\w-]+\/exec$/.test(endpoint.pathname) || endpoint.search || endpoint.hash) {
+    throw new Error('Invalid Sheets endpoint');
+  }
+  const date = new Date(record.submitted_at);
+  const koreanTime = new Date(+date + 9 * 60 * 60 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+  const row = [
+    record.id, koreanTime, record.name, record.phone, record.email, record.region, record.apartment,
+    record.planned_date, programLabels[record.program], stayLabels[record.stay_option] ?? '', record.question, '동의'
+  ];
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: env.HANDAL_SHEETS_SECRET, row }),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(12000)
+  });
+  let result = response;
+  if (response.status === 302 || response.status === 303) {
+    const redirect = new URL(response.headers.get('Location'));
+    if (redirect.origin !== 'https://script.googleusercontent.com') throw new Error('Unexpected Sheets response');
+    result = await fetch(redirect, { redirect: 'error', signal: AbortSignal.timeout(5000) });
+  }
+  if (!result.ok || (await result.json()).ok !== true) throw new Error('Sheets write failed');
+}
 
 function reply(body, status) {
   return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -62,19 +97,30 @@ export default {
     const origin = request.headers.get('origin');
     if (origin && origin !== url.origin) return reply({ error: '요청 출처를 확인해 주세요.' }, 403);
     if (!request.headers.get('content-type')?.startsWith('application/json')) return reply({ error: '입력 형식을 확인해 주세요.' }, 415);
-    const value = validate(await readInput(request));
+    const input = await readInput(request);
+    const value = validate(input);
     if (!value) return reply({ error: '입력 내용을 확인해 주세요. 전화번호와 이메일 형식, 희망일, 동의 여부를 확인할 수 있습니다.' }, 400);
-    const id = crypto.randomUUID();
+    const id = typeof input.requestId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.requestId)
+      ? input.requestId : crypto.randomUUID();
     try {
       await env.DB.prepare(`
         INSERT INTO consultations
           (id, submitted_at, name, phone, email, region, apartment, planned_date, program, stay_option, question)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO NOTHING
       `).bind(id, new Date().toISOString(), value.name, value.phone, value.email, value.region,
         value.apartment, value.date, value.program, value.option, value.question).run();
-      return reply({ id }, 201);
     } catch {
       return reply({ error: '접수를 완료하지 못했습니다.' }, 503);
     }
+    if (env.HANDAL_SHEETS_URL || env.HANDAL_SHEETS_SECRET) {
+      try {
+        const record = await env.DB.prepare('SELECT * FROM consultations WHERE id = ?').bind(id).first();
+        await saveToSheet(env, record);
+      } catch {
+        return reply({ id, sheetPending: true }, 202);
+      }
+    }
+    return reply({ id }, 201);
   }
 };

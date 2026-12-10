@@ -5,7 +5,14 @@ import handler from './dist/server/index.js';
 
 const db = new DatabaseSync(process.env.HANDAL_DATABASE || new URL('./consultations.sqlite', import.meta.url));
 db.exec(readFileSync(new URL('./drizzle/0000_consultations.sql', import.meta.url), 'utf8'));
-const env = { DB: { prepare: sql => ({ bind: (...values) => ({ run: () => db.prepare(sql).run(...values) }) }) } };
+const env = {
+  DB: { prepare: sql => ({ bind: (...values) => ({
+    run: () => db.prepare(sql).run(...values),
+    first: () => db.prepare(sql).get(...values)
+  }) }) },
+  HANDAL_SHEETS_URL: process.env.HANDAL_SHEETS_URL,
+  HANDAL_SHEETS_SECRET: process.env.HANDAL_SHEETS_SECRET
+};
 const port = Number(process.env.HANDAL_PORT || 4173);
 const origin = 'http://127.0.0.1:' + port;
 createServer(async (incoming, outgoing) => {
