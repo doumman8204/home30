@@ -26,16 +26,12 @@ async function saveToSheet(env, record) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ key: env.HANDAL_SHEETS_SECRET, row }),
-    redirect: 'manual',
-    signal: AbortSignal.timeout(12000)
+    redirect: 'follow',
+    signal: AbortSignal.timeout(20000)
   });
-  let result = response;
-  if (response.status === 302 || response.status === 303) {
-    const redirect = new URL(response.headers.get('Location'));
-    if (redirect.origin !== 'https://script.googleusercontent.com') throw new Error('Unexpected Sheets response');
-    result = await fetch(redirect, { redirect: 'error', signal: AbortSignal.timeout(5000) });
-  }
-  if (!result.ok || (await result.json()).ok !== true) throw new Error('Sheets write failed');
+  if (!response.ok || !response.headers.get('content-type')?.includes('application/json') ||
+      new URL(response.url).origin !== 'https://script.googleusercontent.com' ||
+      (await response.json()).ok !== true) throw new Error('Sheets write was not confirmed');
 }
 
 function reply(body, status) {
@@ -117,7 +113,8 @@ export default {
       try {
         const record = await env.DB.prepare('SELECT * FROM consultations WHERE id = ?').bind(id).first();
         await saveToSheet(env, record);
-      } catch {
+      } catch (error) {
+        console.error('Consultation sheet confirmation failed', error?.name ?? 'Error');
         return reply({ id, sheetPending: true }, 202);
       }
     }
