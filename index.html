@@ -63,6 +63,9 @@ const statusText = document.querySelector('#status');
 const program = form.elements.program;
 const stayOption = document.querySelector('#stay-option');
 const submitButton = form.querySelector('button[type="submit"]');
+const consultationUrl = location.origin === 'https://doumman8204.github.io'
+  ? 'https://home30.doumman8204.chatgpt.site/api/consultations'
+  : '/api/consultations';
 let requestId;
 form.addEventListener('input', () => { requestId = undefined; });
 function updateOption() {
@@ -87,7 +90,7 @@ form.addEventListener('submit', async event => {
   statusText.textContent = '상담 신청을 접수하고 있습니다.';
   try {
     requestId ??= crypto.randomUUID();
-    const response = await fetch('/api/consultations', {
+    const response = await fetch(consultationUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...Object.fromEntries(new FormData(form)), requestId })

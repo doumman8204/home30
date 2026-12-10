@@ -34,9 +34,7 @@ async function saveToSheet(env, record) {
       (await response.json()).ok !== true) throw new Error('Sheets write was not confirmed');
 }
 
-function reply(body, status) {
-  return Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
-}
+const pagesOrigin = 'https://doumman8204.github.io';
 
 function validate(input) {
   if (!input || typeof input !== 'object' || input.consent !== 'on') return null;
@@ -88,10 +86,21 @@ export default {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'no-referrer' }
       });
     }
+    const origin = request.headers.get('Origin');
+    const fromPages = url.pathname === '/api/consultations' && origin === pagesOrigin;
+    const headers = { 'Cache-Control': 'no-store', Vary: 'Origin' };
+    if (fromPages) headers['Access-Control-Allow-Origin'] = pagesOrigin;
+    const reply = (body, status) => Response.json(body, { status, headers });
     if (url.pathname !== '/api/consultations') return reply({ error: '페이지를 찾을 수 없습니다.' }, 404);
+    if (fromPages && request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: {
+        ...headers,
+        'Access-Control-Allow-Methods': 'POST',
+        'Access-Control-Allow-Headers': 'Content-Type'
+      } });
+    }
     if (request.method !== 'POST') return reply({ error: '지원하지 않는 요청입니다.' }, 405);
-    const origin = request.headers.get('origin');
-    if (origin && origin !== url.origin) return reply({ error: '요청 출처를 확인해 주세요.' }, 403);
+    if (origin && origin !== url.origin && !fromPages) return reply({ error: '요청 출처를 확인해 주세요.' }, 403);
     if (!request.headers.get('content-type')?.startsWith('application/json')) return reply({ error: '입력 형식을 확인해 주세요.' }, 415);
     const input = await readInput(request);
     const value = validate(input);
